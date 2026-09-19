@@ -502,3 +502,553 @@ Damping increases
 
 Near singularity
         ↓
+Strong numerical regularization
+```
+
+The adaptive damping module is:
+
+```text
+src/adaptive_damping.py
+```
+
+The current implementation uses a threshold:
+
+```math
+\sigma_{\text{threshold}}
+```
+
+to determine when increased damping is required.
+
+---
+
+# Adaptive Damping Principle
+
+Far from singularity:
+
+```math
+\sigma_{\min}
+\geq
+\sigma_{\text{threshold}}
+```
+
+the damping approaches:
+
+```math
+\lambda_{\min}
+```
+
+Near singularity:
+
+```math
+\sigma_{\min}
+<
+\sigma_{\text{threshold}}
+```
+
+the damping increases toward:
+
+```math
+\lambda_{\max}
+```
+
+This improves numerical robustness.
+
+---
+
+# Singularity Avoidance
+
+Damping improves numerical stability, but it does not actively move the robot away from singular configurations.
+
+For this reason, the project also implements an explicit singularity-avoidance secondary objective.
+
+The goal is to increase:
+
+```math
+\sigma_{\min}(J_v)
+```
+
+while continuing to solve the Cartesian position task.
+
+---
+
+# Minimum Singular Value Gradient
+
+The singularity-avoidance controller estimates:
+
+```math
+\nabla_q
+\sigma_{\min}
+```
+
+with respect to the generalized joint variables.
+
+The generalized gradient is:
+
+```math
+\nabla_q\sigma_{\min}
+=
+\begin{bmatrix}
+\frac{\partial\sigma_{\min}}{\partial\theta_1}
+\\
+\frac{\partial\sigma_{\min}}{\partial\theta_2}
+\\
+\frac{\partial\sigma_{\min}}{\partial\theta_3}
+\\
+\frac{\partial\sigma_{\min}}{\partial\theta_4}
+\\
+\frac{\partial\sigma_{\min}}{\partial\theta_5}
+\\
+\frac{\partial\sigma_{\min}}{\partial d_6}
+\end{bmatrix}
+```
+
+The gradient is estimated numerically using central finite differences.
+
+---
+
+# Numerical Gradient Estimation
+
+For a revolute joint:
+
+```math
+\frac{
+\partial\sigma_{\min}
+}{
+\partial q_i
+}
+\approx
+\frac{
+\sigma_{\min}(q_i+\varepsilon)
+-
+\sigma_{\min}(q_i-\varepsilon)
+}{
+2\varepsilon
+}
+```
+
+The same principle is applied to the prismatic coordinate `d6`.
+
+The resulting gradient provides a direction in generalized joint space that locally increases the minimum singular value.
+
+---
+
+# Singularity-Avoidance Direction
+
+The normalized singularity direction can be represented conceptually as:
+
+```math
+g_s
+=
+\frac{
+\nabla_q\sigma_{\min}
+}{
+\|
+\nabla_q\sigma_{\min}
+\|
+}
+```
+
+The secondary singularity-avoidance command is then projected through the damped task-priority projector.
+
+---
+
+# Damped Task-Priority Projection
+
+The current controller uses:
+
+```math
+N_\lambda
+=
+I-J_\lambda^\#J_v
+```
+
+The secondary correction is:
+
+```math
+\Delta q_s
+=
+N_\lambda g_s
+```
+
+The complete update can therefore be written conceptually as:
+
+```math
+\Delta q
+=
+\Delta q_{\text{primary}}
++
+k_sN_\lambda g_s
+```
+
+where:
+
+```math
+k_s
+```
+
+is the singularity-avoidance gain.
+
+---
+
+# Activated Singularity Avoidance
+
+The improved Multi-Objective IK controller does not apply singularity avoidance with full strength everywhere.
+
+Instead, a continuous activation factor is used.
+
+The secondary task becomes active when:
+
+```math
+\sigma_{\min}
+<
+\sigma_{\text{threshold}}
+```
+
+The activation approaches zero as the manipulator moves into a well-conditioned region.
+
+Conceptually:
+
+```math
+a_s
+=
+\operatorname{clip}
+\left(
+\frac{
+\sigma_{\text{threshold}}
+-
+\sigma_{\min}
+}{
+\sigma_{\text{threshold}}
+},
+0,
+1
+\right)
+```
+
+The singularity secondary command becomes:
+
+```math
+\Delta q_s
+\propto
+k_sa_sg_s
+```
+
+---
+
+# Why Activation Is Useful
+
+Without activation, singularity avoidance can remain active even when the robot is already far from singularity.
+
+This may introduce unnecessary secondary motion.
+
+The activation function therefore provides:
+
+- Reduced unnecessary motion
+- Better task prioritization
+- More interpretable controller behavior
+- Lower secondary-task interference
+
+---
+
+# Singularity Avoidance Experiment
+
+A comparison was performed between:
+
+```text
+Adaptive DLS
+```
+
+and:
+
+```text
+Adaptive DLS
++
+Singularity Avoidance
+```
+
+The selected initial configuration was very close to a translational singularity.
+
+Initial value:
+
+```text
+sigma_min = 1.93697243e-05
+```
+
+---
+
+# Experimental Result
+
+For the evaluated scenario:
+
+```text
+ADAPTIVE DLS
+
+Converged:
+True
+
+Iterations:
+155
+
+Final Cartesian error:
+9.66617368e-05 m
+
+Final sigma_min:
+9.79932361e-01
+```
+
+With singularity avoidance:
+
+```text
+ADAPTIVE DLS + SINGULARITY AVOIDANCE
+
+Converged:
+True
+
+Iterations:
+33
+
+Final Cartesian error:
+9.63488618e-05 m
+
+Final sigma_min:
+9.94639769e-01
+```
+
+The singularity-avoidance secondary task was therefore active while Cartesian convergence was maintained in this experiment.
+
+---
+
+# Singularity Avoidance Results
+
+The repository contains the following comparison figures:
+
+```text
+results/singularity_avoidance_sigma_min.png
+results/singularity_avoidance_error.png
+results/singularity_avoidance_activity.png
+results/singularity_avoidance_path.png
+```
+
+Example:
+
+![Singularity Avoidance Sigma Minimum](https://raw.githubusercontent.com/Wardat1994/6DOF-RRRRRP-Kinematics-Singularity/main/results/singularity_avoidance_sigma_min.png)
+
+---
+
+# Singularity Metric Along a Trajectory
+
+The minimum singular value is also evaluated along joint-space trajectories.
+
+For every trajectory configuration:
+
+```math
+q(t)
+```
+
+the project calculates:
+
+```math
+\sigma_{\min}
+\left(
+J_v(q(t))
+\right)
+```
+
+This produces a trajectory-level singularity indicator.
+
+Example result:
+
+![Trajectory Sigma Minimum](https://raw.githubusercontent.com/Wardat1994/6DOF-RRRRRP-Kinematics-Singularity/main/results/trajectory_sigma_min.png)
+
+---
+
+# Trajectory-Level Interpretation
+
+Monitoring only the start and end configurations is not sufficient.
+
+A trajectory may begin and end in well-conditioned configurations but pass through a near-singular region.
+
+Therefore:
+
+```text
+Start Configuration
+        ↓
+Trajectory
+        ↓
+Potential Near-Singularity
+        ↓
+Final Configuration
+```
+
+Singularity metrics should ideally be evaluated throughout the complete motion.
+
+---
+
+# Translational vs Geometric Singularity
+
+The repository also implements a full geometric Jacobian:
+
+```math
+J_g
+\in
+\mathbb{R}^{6\times6}
+```
+
+However, an important distinction must be maintained.
+
+The current control task is:
+
+```math
+p_e
+\in
+\mathbb{R}^{3}
+```
+
+and therefore uses:
+
+```math
+J_v
+\in
+\mathbb{R}^{3\times6}
+```
+
+for inverse kinematics and singularity avoidance.
+
+The existence of six joints does **not automatically prove** that the manipulator provides unrestricted six-dimensional Cartesian pose mobility.
+
+A separate structural mobility analysis is required before interpreting:
+
+```math
+\operatorname{rank}(J_g)
+```
+
+as a universal full-pose singularity criterion.
+
+---
+
+# Important Research Note
+
+For the current project, the most defensible singularity interpretation is:
+
+```text
+Translational Cartesian Task
+        ↓
+Translational Jacobian Jv
+        ↓
+Rank(Jv)
++
+Singular Values
++
+sigma_min
++
+Manipulability
+```
+
+This is also consistent with the implemented position-control algorithms.
+
+Full geometric Jacobian analysis can still be useful, but it should be interpreted separately from the current translational IK task.
+
+---
+
+# Current Implementation
+
+Relevant source files include:
+
+```text
+src/jacobian.py
+src/singularity.py
+src/singularity_avoidance.py
+src/adaptive_damping.py
+src/multi_objective_ik.py
+```
+
+---
+
+# Singularity-Related Functions
+
+Important functions include:
+
+```text
+translational_jacobian()
+translational_sigma_min()
+sigma_min_gradient()
+calculate_adaptive_damping()
+adaptive_dls_pseudoinverse()
+singularity_avoidance_step()
+solve_position_ik_with_singularity_avoidance()
+solve_multi_objective_ik()
+```
+
+---
+
+# Testing
+
+Relevant test files include:
+
+```text
+tests/test_jacobian.py
+tests/test_singularity.py
+tests/test_adaptive_damping.py
+tests/test_singularity_avoidance.py
+tests/test_multi_objective_ik.py
+```
+
+Run:
+
+```bash
+python -m pytest tests -v
+```
+
+---
+
+# Research Workflow
+
+The current singularity-analysis workflow can be summarized as:
+
+```text
+Forward Kinematics
+        ↓
+Translational Jacobian
+        ↓
+Singular Value Decomposition
+        ↓
+sigma_min
+        ↓
+Singularity Detection
+        ↓
+Adaptive Damping
+        ↓
+Singularity Avoidance
+        ↓
+Multi-Objective IK
+```
+
+---
+
+# Future Extensions
+
+Future singularity-related research may include:
+
+- Analytical singularity classification
+- Structural mobility analysis
+- Symbolic Jacobian derivation
+- Exact singularity manifolds
+- Weighted manipulability measures
+- Directional manipulability
+- Dynamic manipulability
+- Singularity-aware trajectory optimization
+- Hierarchical task-priority methods
+- Weighted pseudoinverses
+- MATLAB symbolic validation
+- MATLAB Robotics Toolbox comparison
+
+---
+
+# Related Wiki Pages
+
+- [Jacobian Derivation](Jacobian-Derivation)
+- [Damped Least Squares](Damped-Least-Squares)
+- [Adaptive Damping](Adaptive-Damping)
+- [Singularity Avoidance](Singularity-Avoidance)
+- [Multi-Objective IK Controller](Multi-Objective-IK-Controller)
+- [Trajectory Analysis](Trajectory-Analysis)
